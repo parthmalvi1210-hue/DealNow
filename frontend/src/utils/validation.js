@@ -8,7 +8,7 @@ export const validateEmail = (email) => {
 export const validatePassword = (password) => {
   // Must be at least 12 characters OR contain alphabet + symbol
   const hasAlphabet = /[a-zA-Z]/.test(password);
-  const hasSymbol = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password);
+  const hasSymbol = /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password);
   const isLongEnough = password.length >= 12;
   
   // Valid if: 12+ chars OR (has alphabet AND has symbol AND at least 6 chars)
@@ -25,7 +25,7 @@ export const getPasswordErrorMessage = (password) => {
   }
   
   const hasAlphabet = /[a-zA-Z]/.test(password);
-  const hasSymbol = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password);
+  const hasSymbol = /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password);
   
   if (password.length < 12) {
     if (!hasAlphabet) return 'Password must contain at least one letter';

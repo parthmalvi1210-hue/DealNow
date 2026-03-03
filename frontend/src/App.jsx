@@ -1,22 +1,79 @@
-import { useState } from 'react'
-import Register from './Register'
-import Login from './Login'
-import ChangePassword from './ChangePassword'
-import CustomerHome from './CustomerHome'
-import ServiceSelection from './ServiceSelection'
+import { useMemo, useState } from "react";
+import Register from "./Register";
+import Login from "./Login";
+import ChangePassword from "./ChangePassword";
+import CustomerHome from "./CustomerHome";
+import ServiceSelection from "./ServiceSelection";
+import DealDetail from "./DealDetail";
+import SellerDashboard from "./SellerDashboard";
+import AdminDashboard from "./AdminDashboard";
+import MyCoupons from "./MyCoupons";
 
 function App() {
-  const [currentPage, setCurrentPage] = useState('register')
+  const initialPage = useMemo(() => {
+    const token = localStorage.getItem("token");
+    const role = localStorage.getItem("role");
+    if (token && role === "seller") return "sellerDashboard";
+    if (token && role === "admin") return "adminDashboard";
+    if (token && role === "user") return "customerHome";
+    return "customerHome";
+  }, []);
+
+  const [currentPage, setCurrentPage] = useState(initialPage);
+  const [selectedDealId, setSelectedDealId] = useState(null);
+
+  const goToHome = () => {
+    setCurrentPage("customerHome");
+    setSelectedDealId(null);
+  };
+
+  if (currentPage === "register") {
+    return <Register setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "login") {
+    return <Login setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "changePassword") {
+    return <ChangePassword setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "serviceSelection") {
+    return <ServiceSelection setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "sellerDashboard") {
+    return <SellerDashboard setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "adminDashboard") {
+    return <AdminDashboard setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "myCoupons") {
+    return <MyCoupons setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "dealDetail" && selectedDealId) {
+    return (
+      <DealDetail
+        dealId={selectedDealId}
+        setCurrentPage={setCurrentPage}
+        goToHome={goToHome}
+      />
+    );
+  }
 
   return (
-    <>
-      {currentPage === 'register' && <Register setCurrentPage={setCurrentPage} />}
-      {currentPage === 'login' && <Login setCurrentPage={setCurrentPage} />}
-      {currentPage === 'changePassword' && <ChangePassword setCurrentPage={setCurrentPage} />}
-      {currentPage === 'customerHome' && <CustomerHome setCurrentPage={setCurrentPage} />}
-      {currentPage === 'serviceSelection' && <ServiceSelection setCurrentPage={setCurrentPage} />}
-    </>
-  )
+    <CustomerHome
+      setCurrentPage={setCurrentPage}
+      onOpenDeal={(id) => {
+        setSelectedDealId(id);
+        setCurrentPage("dealDetail");
+      }}
+    />
+  );
 }
 
-export default App
+export default App;

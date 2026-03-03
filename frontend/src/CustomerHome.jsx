@@ -1,119 +1,214 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from "react";
+import api from "./api";
 
-const CustomerHome = ({ setCurrentPage }) => {
+const categories = [
+  { label: "All", value: "all" },
+  { label: "Restaurant", value: "restaurant" },
+  { label: "Fashion", value: "fashion" },
+  { label: "Salon", value: "salon" },
+  { label: "Spa", value: "spa" },
+  { label: "Fitness", value: "fitness" },
+  { label: "Hotel", value: "hotel" }
+];
+
+const sortOptions = [
+  { label: "Featured", value: "featured" },
+  { label: "Highest Discount", value: "discount" },
+  { label: "Price: Low to High", value: "price_low" },
+  { label: "Price: High to Low", value: "price_high" },
+  { label: "Top Rated", value: "rating" }
+];
+
+const cities = ["Surat", "Ahmedabad", "Vadodara", "Rajkot"];
+
+const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
+  const [deals, setDeals] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [filters, setFilters] = useState({
+    city: "Surat",
+    category: "all",
+    sort: "featured",
+    search: ""
+  });
+
+  const userName = localStorage.getItem("name");
+  const role = localStorage.getItem("role");
+
   useEffect(() => {
-    document.title = 'DealNow - Surat';
+    document.title = "DealNow | Local Deals";
   }, []);
 
-  const quotes = [
-    "Discover Surat's best — one deal at a time.",
-    "Local flavors, local fashion — Explore Surat.",
-    "Shop smart in Surat — great places, great prices."
-  ];
+  useEffect(() => {
+    const loadDeals = async () => {
+      try {
+        setLoading(true);
+        setError("");
+        const response = await api.get("/deals", { params: filters });
+        setDeals(response.data.deals || []);
+
+        if ((response.data.deals || []).length === 0 && filters.city === "Surat" && filters.category === "all") {
+          await api.post("/deals/seed");
+          const seeded = await api.get("/deals", { params: filters });
+          setDeals(seeded.data.deals || []);
+        }
+      } catch (err) {
+        setError(err.response?.data?.message || "Unable to fetch deals.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadDeals();
+  }, [filters]);
+
+  const featuredDeals = useMemo(() => deals.filter((deal) => deal.isFeatured).slice(0, 4), [deals]);
+
+  const updateFilter = (name, value) => {
+    setFilters((prev) => ({ ...prev, [name]: value }));
+  };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      {/* Navbar */}
-      <nav className="flex items-center justify-between px-6 py-4 backdrop-blur bg-gradient-to-r from-blue-950/30 to-purple-950/30 border-b border-white/5">
-        <div className="flex items-center gap-4">
-          <div className="text-2xl font-bold bg-gradient-to-r from-cyan-400 via-blue-400 to-purple-500 bg-clip-text text-transparent">DealNow</div>
-          <div className="hidden md:flex gap-4 text-sm text-blue-200">
-            <button className="hover:text-cyan-300">Home</button>
-            <button className="hover:text-cyan-300">Search</button>
-            <button className="hover:text-cyan-300">Listing</button>
-            <button className="hover:text-cyan-300">About Us</button>
-            <button className="hover:text-cyan-300">Help</button>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <button onClick={() => setCurrentPage('login')} className="text-xs px-3 py-1 rounded-md bg-white/5 border border-white/10 hover:bg-white/10">Logout</button>
-        </div>
-      </nav>
-
-      {/* Hero */}
-      <header className="relative md:flex md:items-center">
-        <div className="md:w-1/2 p-8 md:p-16 z-10">
-          <h1 className="text-4xl md:text-5xl font-extrabold bg-gradient-to-r from-cyan-400 via-blue-400 to-purple-500 bg-clip-text text-transparent leading-tight">Explore Surat — Local Deals & Experiences</h1>
-          <p className="mt-4 text-blue-200">{quotes[Math.floor(Math.random() * quotes.length)]}</p>
-
-          <div className="mt-6 flex gap-3">
-            <button className="px-4 py-2 rounded-lg bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-600 text-white text-sm hover:scale-105">Explore Now</button>
-            <button className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-sm text-blue-200 hover:bg-white/10">View Listings</button>
-          </div>
-        </div>
-
-        <div className="hidden md:block md:w-1/2 h-[70vh] relative overflow-hidden">
-          <div className="absolute inset-0 animate-blob opacity-40 mix-blend-multiply filter blur-2xl bg-amber-500"></div>
-          <img src="/surat-cityscape-modern-skyline-vector-10468584.avif" alt="Surat skyline" className="w-full h-full object-cover transform transition-transform duration-[20000ms] ken-zoom"/>
-        </div>
+    <div className="page-shell">
+      <header className="topbar">
+        <div className="brand">DealNow</div>
+        <nav className="top-actions">
+          {role === "seller" ? (
+            <button className="btn btn-muted" onClick={() => setCurrentPage("sellerDashboard")}>
+              Seller Dashboard
+            </button>
+          ) : (
+            <button className="btn btn-muted" onClick={() => setCurrentPage("serviceSelection")}>
+              List Business
+            </button>
+          )}
+          {role === "admin" && (
+            <button className="btn btn-muted" onClick={() => setCurrentPage("adminDashboard")}>
+              Admin Dashboard
+            </button>
+          )}
+          {role === "user" && (
+            <button className="btn btn-muted" onClick={() => setCurrentPage("myCoupons")}>
+              My Coupons
+            </button>
+          )}
+          {userName ? (
+            <button
+              className="btn btn-muted"
+              onClick={() => {
+                localStorage.clear();
+                setCurrentPage("login");
+              }}
+            >
+              Logout
+            </button>
+          ) : (
+            <>
+              <button className="btn btn-muted" onClick={() => setCurrentPage("login")}>
+                Login
+              </button>
+              <button className="btn btn-primary" onClick={() => setCurrentPage("register")}>
+                Register
+              </button>
+            </>
+          )}
+        </nav>
       </header>
 
-      {/* City Images Grid */}
-      <section className="px-6 md:px-16 py-16 bg-gradient-to-b from-slate-900 to-slate-950">
-        <div className="max-w-6xl mx-auto">
-          <div className="mb-12 text-center">
-            <div className="inline-block mb-4">
-              <div className="h-1 w-12 bg-gradient-to-r from-cyan-400 to-purple-500 mx-auto"></div>
-            </div>
-            <h2 className="text-4xl md:text-5xl font-bold mb-4 text-white leading-tight">What Kind of Activity do you Want to try?</h2>
-            <p className="text-blue-200 text-lg max-w-2xl mx-auto leading-relaxed">Discover best things to do — restaurants, shopping, hotels, cafes and places around the world by categories. Explore amazing local deals and experiences tailored just for you.</p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 mt-12">
-          <div className="group relative rounded-2xl overflow-hidden shadow-xl hover:shadow-2xl transition-all duration-500 bg-gradient-to-br from-slate-800 to-slate-900 p-8 flex flex-col items-center justify-center min-h-64 cursor-pointer">
-            <div className="mb-6 text-7xl transition-transform duration-500 group-hover:scale-125">🍽️</div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-white mb-2">Restaurants</div>
-              <div className="text-sm text-blue-100">Dine at Surat's finest spots</div>
-            </div>
-            <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/0 to-purple-500/0 group-hover:from-cyan-500/10 group-hover:to-purple-500/10 transition-all duration-500 rounded-2xl"></div>
-          </div>
-
-          <div className="group relative rounded-2xl overflow-hidden shadow-xl hover:shadow-2xl transition-all duration-500 bg-gradient-to-br from-slate-800 to-slate-900 p-8 flex flex-col items-center justify-center min-h-64 cursor-pointer">
-            <div className="mb-6 text-7xl transition-transform duration-500 group-hover:scale-125">�️</div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-white mb-2">Fashion Shop</div>
-              <div className="text-sm text-blue-100">Local boutiques and brands</div>
-            </div>
-            <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/0 to-purple-500/0 group-hover:from-cyan-500/10 group-hover:to-purple-500/10 transition-all duration-500 rounded-2xl"></div>
-          </div>
-
-          <div className="group relative rounded-2xl overflow-hidden shadow-xl hover:shadow-2xl transition-all duration-500 bg-gradient-to-br from-slate-800 to-slate-900 p-8 flex flex-col items-center justify-center min-h-64 cursor-pointer">
-            <div className="mb-6 text-7xl transition-transform duration-500 group-hover:scale-125">✂️</div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-white mb-2">Salons</div>
-              <div className="text-sm text-blue-100">Grooming & beauty services</div>
-            </div>
-            <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/0 to-purple-500/0 group-hover:from-cyan-500/10 group-hover:to-purple-500/10 transition-all duration-500 rounded-2xl"></div>
-          </div>
-          </div>
+      <section className="hero panel">
+        <div>
+          <p className="eyebrow">Deals near you</p>
+          <h1>Discover top offers on dining, shopping, wellness and more.</h1>
+          <p className="muted">
+            City-first marketplace inspired by Dealwala style experience with verified local brands.
+          </p>
         </div>
+        <img src="/dealnow-hero.jpg" alt="Local offers" className="hero-image" />
       </section>
 
-      <footer className="px-6 md:px-16 py-8 text-sm text-blue-300 border-t border-white/5">
-        <div className="max-w-4xl mx-auto text-center">Made with ♥ for Surat — DealNow</div>
-      </footer>
+      <section className="filters panel">
+        <input
+          type="text"
+          placeholder="Search brand, deal, or location"
+          value={filters.search}
+          onChange={(e) => updateFilter("search", e.target.value)}
+          className="input"
+        />
+        <select className="select" value={filters.city} onChange={(e) => updateFilter("city", e.target.value)}>
+          {cities.map((city) => (
+            <option key={city} value={city}>
+              {city}
+            </option>
+          ))}
+        </select>
+        <select className="select" value={filters.sort} onChange={(e) => updateFilter("sort", e.target.value)}>
+          {sortOptions.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </section>
 
-      <style>{`
-        @keyframes blob {
-          0%, 100% { transform: translate(0, 0) scale(1); }
-          33% { transform: translate(30px, -50px) scale(1.1); }
-          66% { transform: translate(-20px, 20px) scale(0.9); }
-        }
-        .animate-blob { animation: blob 9s infinite; }
+      <section className="chips-wrap">
+        {categories.map((category) => (
+          <button
+            key={category.value}
+            className={`chip ${filters.category === category.value ? "chip-active" : ""}`}
+            onClick={() => updateFilter("category", category.value)}
+          >
+            {category.label}
+          </button>
+        ))}
+      </section>
 
-        @keyframes ken {
-          0% { transform: scale(1) translateY(0); }
-          100% { transform: scale(1.06) translateY(-6px); }
-        }
-        .ken-zoom {
-          animation: ken 20s ease-in-out infinite alternate;
-          transform-origin: center;
-        }
-        .ken-zoom-slow {
-          animation: ken 24s ease-in-out infinite alternate;
-          transform-origin: center;
-        }
-      `}</style>
+      {featuredDeals.length > 0 && (
+        <section>
+          <h2>Featured Brands</h2>
+          <div className="featured-grid">
+            {featuredDeals.map((deal) => (
+              <article key={deal._id} className="mini-card">
+                <img src={deal.imageUrl} alt={deal.title} />
+                <div>
+                  <h3>{deal.brandName}</h3>
+                  <p className="muted">{deal.area}, {deal.city}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h2>Latest Deals</h2>
+        {loading && <div className="panel">Loading deals...</div>}
+        {error && <div className="panel error">{error}</div>}
+        {!loading && !error && deals.length === 0 && <div className="panel">No deals found for selected filters.</div>}
+
+        <div className="deal-grid">
+          {deals.map((deal) => (
+            <article key={deal._id} className="deal-card">
+              <img src={deal.imageUrl} alt={deal.title} />
+              <div className="deal-content">
+                <div className="deal-top">
+                  <span className="chip">{deal.category}</span>
+                  <span className="discount-tag">{deal.discountPercent}% OFF</span>
+                </div>
+                <h3>{deal.title}</h3>
+                <p className="muted">{deal.brandName} | {deal.area}</p>
+                <p>{deal.shortDescription}</p>
+                <div className="price-row">
+                  <span className="price-main">Rs. {deal.dealPrice}</span>
+                  <span className="price-cut">Rs. {deal.originalPrice}</span>
+                </div>
+                <button className="btn btn-primary full" onClick={() => onOpenDeal(deal._id)}>
+                  View Deal
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
     </div>
   );
 };
