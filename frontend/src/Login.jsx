@@ -2,11 +2,17 @@ import { useState } from "react";
 import api from "./api";
 import { validateEmail } from "./utils/validation";
 
-const Login = ({ setCurrentPage }) => {
+const roleLabels = {
+  user: "Customer",
+  seller: "Seller",
+  admin: "Admin"
+};
+
+const Login = ({ setCurrentPage, fixedRole = "user" }) => {
   const [formData, setFormData] = useState({
     email: "",
     password: "",
-    role: "user"
+    role: fixedRole
   });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -42,11 +48,14 @@ const Login = ({ setCurrentPage }) => {
     }
   };
 
+  const roleLabel = roleLabels[fixedRole] || "User";
+
   return (
     <div className="page-shell centered">
       <form className="panel auth-card" onSubmit={handleSubmit}>
-        <h1>Sign in</h1>
-        <p className="muted">Access your account to redeem deals.</p>
+        <p className="eyebrow">{roleLabel} Portal</p>
+        <h1>{roleLabel} Login</h1>
+        <p className="muted">Access your account with role-specific sign in.</p>
 
         <input
           className="input"
@@ -64,15 +73,7 @@ const Login = ({ setCurrentPage }) => {
           onChange={(e) => setFormData((prev) => ({ ...prev, password: e.target.value }))}
           required
         />
-        <select
-          className="select"
-          value={formData.role}
-          onChange={(e) => setFormData((prev) => ({ ...prev, role: e.target.value }))}
-        >
-          <option value="user">Customer</option>
-          <option value="seller">Business</option>
-          <option value="admin">Admin</option>
-        </select>
+        <input className="input" value={roleLabel} readOnly />
 
         {error && <p className="error">{error}</p>}
 
@@ -85,8 +86,8 @@ const Login = ({ setCurrentPage }) => {
         <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("changePassword")}>
           Change password
         </button>
-        <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("customerHome")}>
-          Back to deals
+        <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("loginChoice")}>
+          Switch login type
         </button>
       </form>
     </div>

@@ -7,7 +7,7 @@ const dealSchema = new mongoose.Schema(
     category: {
       type: String,
       required: true,
-      enum: ["restaurant", "fashion", "salon", "spa", "fitness", "entertainment", "hotel"]
+      enum: ["restaurant", "cafe", "fashion", "fashion_shop", "salon", "spa", "fitness", "entertainment", "hotel"]
     },
     city: { type: String, required: true, trim: true, default: "Surat" },
     area: { type: String, required: true, trim: true },
@@ -21,20 +21,20 @@ const dealSchema = new mongoose.Schema(
     highlights: [{ type: String, trim: true }],
     validTill: { type: Date, required: true },
     imageUrl: { type: String, required: true, trim: true },
+    sourceServiceSelectionId: { type: mongoose.Schema.Types.ObjectId, ref: "ServiceSelection", default: null },
     isFeatured: { type: Boolean, default: false },
     status: { type: String, enum: ["active", "inactive"], default: "active" }
   },
   { timestamps: true }
 );
 
-dealSchema.pre("save", function updateDiscount(next) {
+dealSchema.pre("save", function updateDiscount() {
   if (!this.discountPercent && this.originalPrice > 0 && this.dealPrice > 0) {
     this.discountPercent = Math.max(
       0,
       Math.round(((this.originalPrice - this.dealPrice) / this.originalPrice) * 100)
     );
   }
-  next();
 });
 
 module.exports = mongoose.model("Deal", dealSchema, "deals");

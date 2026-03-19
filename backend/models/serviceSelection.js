@@ -23,6 +23,50 @@ const serviceSelectionSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  city: {
+    type: String,
+    trim: true,
+    default: "Surat"
+  },
+  area: {
+    type: String,
+    trim: true,
+    default: ""
+  },
+  offerTitle: {
+    type: String,
+    trim: true,
+    default: ""
+  },
+  originalPrice: {
+    type: Number,
+    min: 1,
+    default: null
+  },
+  dealPrice: {
+    type: Number,
+    min: 1,
+    default: null
+  },
+  shortDescription: {
+    type: String,
+    trim: true,
+    default: ""
+  },
+  imageUrl: {
+    type: String,
+    trim: true,
+    default: ""
+  },
+  highlights: [{
+    type: String,
+    trim: true
+  }],
+  syncedDealId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Deal",
+    default: null
+  },
   status: {
     type: String,
     enum: ['pending', 'approved', 'rejected'],

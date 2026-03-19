@@ -39,7 +39,7 @@ const ChangePassword = ({ setCurrentPage }) => {
         newPassword: formData.newPassword
       });
       setMessage("Password updated. Please login again.");
-      setTimeout(() => setCurrentPage("login"), 800);
+      setTimeout(() => setCurrentPage("loginChoice"), 800);
     } catch (err) {
       setError(err.response?.data?.message || "Unable to update password.");
     } finally {
@@ -92,7 +92,7 @@ const ChangePassword = ({ setCurrentPage }) => {
         <button className="btn btn-primary full" type="submit" disabled={loading}>
           {loading ? "Updating..." : "Update password"}
         </button>
-        <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("login")}>
+        <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("loginChoice")}>
           Back to login
         </button>
       </form>

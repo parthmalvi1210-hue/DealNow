@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import api from "./api";
 
 const categories = [
-  { label: "All", value: "all" },
-  { label: "Restaurant", value: "restaurant" },
-  { label: "Fashion", value: "fashion" },
-  { label: "Salon", value: "salon" },
-  { label: "Spa", value: "spa" },
-  { label: "Fitness", value: "fitness" },
-  { label: "Hotel", value: "hotel" }
+  { label: "All", value: "all", icon: "✨" },
+  { label: "Restaurant", value: "restaurant", icon: "🍽" },
+  { label: "Fashion", value: "fashion", icon: "👗" },
+  { label: "Salon", value: "salon", icon: "💇" },
+  { label: "Spa", value: "spa", icon: "🧖" },
+  { label: "Fitness", value: "fitness", icon: "🏋" },
+  { label: "Entertainment", value: "entertainment", icon: "🎬" },
+  { label: "Hotel", value: "hotel", icon: "🏨" }
 ];
 
 const sortOptions = [
@@ -19,14 +20,17 @@ const sortOptions = [
   { label: "Top Rated", value: "rating" }
 ];
 
-const cities = ["Surat", "Ahmedabad", "Vadodara", "Rajkot"];
+const cities = ["all", "Surat", "Ahmedabad", "Vadodara", "Rajkot"];
+
+const formatCity = (cityValue) => (cityValue === "all" ? "All Cities" : cityValue);
 
 const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
   const [deals, setDeals] = useState([]);
+  const [businesses, setBusinesses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({
-    city: "Surat",
+    city: "all",
     category: "all",
     sort: "featured",
     search: ""
@@ -44,14 +48,24 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
       try {
         setLoading(true);
         setError("");
-        const response = await api.get("/deals", { params: filters });
-        setDeals(response.data.deals || []);
 
-        if ((response.data.deals || []).length === 0 && filters.city === "Surat" && filters.category === "all") {
-          await api.post("/deals/seed");
-          const seeded = await api.get("/deals", { params: filters });
-          setDeals(seeded.data.deals || []);
+        const params = {
+          sort: filters.sort,
+          category: filters.category,
+          search: filters.search
+        };
+
+        if (filters.city !== "all") {
+          params.city = filters.city;
         }
+
+        const [dealsResponse, businessesResponse] = await Promise.all([
+          api.get("/deals", { params }),
+          api.get("/businesses")
+        ]);
+
+        setDeals(dealsResponse.data.deals || []);
+        setBusinesses(businessesResponse.data.businesses || []);
       } catch (err) {
         setError(err.response?.data?.message || "Unable to fetch deals.");
       } finally {
@@ -63,6 +77,26 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
   }, [filters]);
 
   const featuredDeals = useMemo(() => deals.filter((deal) => deal.isFeatured).slice(0, 4), [deals]);
+  const featuredCount = useMemo(() => deals.filter((deal) => deal.isFeatured).length, [deals]);
+  const avgDiscount = useMemo(() => {
+    if (!deals.length) return 0;
+    const total = deals.reduce((sum, deal) => sum + (deal.discountPercent || 0), 0);
+    return Math.round(total / deals.length);
+  }, [deals]);
+  const activeCities = useMemo(() => new Set(deals.map((deal) => deal.city)).size, [deals]);
+  const categoryCounts = useMemo(() => {
+    const counts = {};
+    for (const deal of deals) {
+      counts[deal.category] = (counts[deal.category] || 0) + 1;
+    }
+    return categories
+      .filter((category) => category.value !== "all")
+      .map((category) => ({
+        ...category,
+        count: counts[category.value] || 0
+      }));
+  }, [deals]);
+  const approvedBusinessCount = businesses.length;
 
   const updateFilter = (name, value) => {
     setFilters((prev) => ({ ...prev, [name]: value }));
@@ -97,14 +131,14 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
               className="btn btn-muted"
               onClick={() => {
                 localStorage.clear();
-                setCurrentPage("login");
+                setCurrentPage("loginChoice");
               }}
             >
               Logout
             </button>
           ) : (
             <>
-              <button className="btn btn-muted" onClick={() => setCurrentPage("login")}>
+              <button className="btn btn-muted" onClick={() => setCurrentPage("loginChoice")}>
                 Login
               </button>
               <button className="btn btn-primary" onClick={() => setCurrentPage("register")}>
@@ -116,6 +150,8 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
       </header>
 
       <section className="hero panel">
+        <div className="orb orb-cyan" />
+        <div className="orb orb-purple" />
         <div>
           <p className="eyebrow">Deals near you</p>
           <h1>Discover top offers on dining, shopping, wellness and more.</h1>
@@ -124,6 +160,34 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
           </p>
         </div>
         <img src="/dealnow-hero.jpg" alt="Local offers" className="hero-image" />
+      </section>
+
+      <section className="bento-grid">
+        <article className="bento-card">
+          <p className="eyebrow">Live Deals</p>
+          <h3>{deals.length}</h3>
+          <p className="muted">Active listings across local businesses</p>
+        </article>
+        <article className="bento-card">
+          <p className="eyebrow">Featured</p>
+          <h3>{featuredCount}</h3>
+          <p className="muted">Premium highlighted offers right now</p>
+        </article>
+        <article className="bento-card">
+          <p className="eyebrow">Avg Discount</p>
+          <h3>{avgDiscount}%</h3>
+          <p className="muted">Marketplace-wide discount intensity</p>
+        </article>
+        <article className="bento-card">
+          <p className="eyebrow">Cities</p>
+          <h3>{activeCities}</h3>
+          <p className="muted">Live urban coverage in your network</p>
+        </article>
+        <article className="bento-card">
+          <p className="eyebrow">Approved Services</p>
+          <h3>{approvedBusinessCount}</h3>
+          <p className="muted">Businesses approved by admin and visible to customers</p>
+        </article>
       </section>
 
       <section className="filters panel">
@@ -137,7 +201,7 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
         <select className="select" value={filters.city} onChange={(e) => updateFilter("city", e.target.value)}>
           {cities.map((city) => (
             <option key={city} value={city}>
-              {city}
+              {formatCity(city)}
             </option>
           ))}
         </select>
@@ -157,14 +221,30 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
             className={`chip ${filters.category === category.value ? "chip-active" : ""}`}
             onClick={() => updateFilter("category", category.value)}
           >
-            {category.label}
+            {category.icon} {category.label}
           </button>
         ))}
       </section>
 
+      <section className="panel">
+        <h2>✦ Active Categories</h2>
+        <div className="category-grid">
+          {categoryCounts.map((category) => (
+            <button
+              key={category.value}
+              className={`category-stat-card ${filters.category === category.value ? "category-stat-card-active" : ""}`}
+              onClick={() => updateFilter("category", category.value)}
+            >
+              <p className="category-stat-title">{category.icon} {category.label}</p>
+              <p className="category-stat-count">{category.count} active deals</p>
+            </button>
+          ))}
+        </div>
+      </section>
+
       {featuredDeals.length > 0 && (
         <section>
-          <h2>Featured Brands</h2>
+          <h2>✧ Featured Brands</h2>
           <div className="featured-grid">
             {featuredDeals.map((deal) => (
               <article key={deal._id} className="mini-card">
@@ -180,7 +260,7 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
       )}
 
       <section>
-        <h2>Latest Deals</h2>
+        <h2>⚡ Latest Deals</h2>
         {loading && <div className="panel">Loading deals...</div>}
         {error && <div className="panel error">{error}</div>}
         {!loading && !error && deals.length === 0 && <div className="panel">No deals found for selected filters.</div>}
@@ -209,6 +289,20 @@ const CustomerHome = ({ setCurrentPage, onOpenDeal }) => {
           ))}
         </div>
       </section>
+
+      <footer className="footer-panel">
+        <div>
+          <h3>About DealNow</h3>
+          <p className="muted">
+            DealNow helps local users discover trusted restaurants, fashion stores, salons, spas, hotels, and more with real discounts.
+          </p>
+        </div>
+        <div className="footer-links">
+          <a href="mailto:hello@dealnow.com" target="_blank" rel="noreferrer">Gmail</a>
+          <a href="https://www.instagram.com/" target="_blank" rel="noreferrer">Instagram</a>
+          <a href="https://www.facebook.com/" target="_blank" rel="noreferrer">Facebook</a>
+        </div>
+      </footer>
     </div>
   );
 };

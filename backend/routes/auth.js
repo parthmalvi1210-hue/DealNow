@@ -7,9 +7,35 @@ const { validateEmail, validatePassword } = require("../utils/validation");
 const ServiceSelection = require("../models/serviceSelection"); 
 const Deal = require("../models/deal");
 const CouponClaim = require("../models/couponClaim");
+const Review = require("../models/review");
 
 const router = express.Router();
 const JWT_SECRET = "secretKey";
+const ADMIN_EMAIL = "admin@dealnow.com";
+const ADMIN_PASSWORD = "Admin@1234";
+
+const ensureAdminAccount = async () => {
+  let adminUser = await User.findOne({ email: ADMIN_EMAIL });
+  const hashedPassword = await bcrypt.hash(ADMIN_PASSWORD, 10);
+
+  if (!adminUser) {
+    adminUser = await User.create({
+      name: "DealNow Super Admin",
+      email: ADMIN_EMAIL,
+      password: hashedPassword,
+      role: "admin",
+      isActive: true
+    });
+    return adminUser;
+  }
+
+  adminUser.name = "DealNow Super Admin";
+  adminUser.role = "admin";
+  adminUser.isActive = true;
+  adminUser.password = hashedPassword;
+  await adminUser.save();
+  return adminUser;
+};
 
 const authRequired = (req, res, next) => {
   try {
@@ -44,10 +70,111 @@ const randomCouponCode = (dealTitle) => {
   return `${prefix}-${random}`;
 };
 
+const PUBLIC_DEAL_STATUSES = ["active", "approved"];
+const PUBLIC_BUSINESS_STATUS = "approved";
+
+const getApprovedBusinessNames = async () => {
+  const approvedBusinesses = await ServiceSelection.find({ status: PUBLIC_BUSINESS_STATUS })
+    .select("companyName")
+    .lean();
+
+  return approvedBusinesses.map((business) => business.companyName);
+};
+
+const hasCompleteSellerOffer = (business) => (
+  Boolean(
+    business &&
+    business.offerTitle?.trim() &&
+    business.city?.trim() &&
+    business.area?.trim() &&
+    business.shortDescription?.trim() &&
+    business.imageUrl?.trim() &&
+    Array.isArray(business.highlights) &&
+    business.highlights.filter(Boolean).length > 0 &&
+    Number(business.originalPrice) > 0 &&
+    Number(business.dealPrice) > 0
+  )
+);
+
+const syncBusinessOfferDeal = async (business) => {
+  if (!business) return null;
+
+  const existingLinkedDeal = business.syncedDealId ? await Deal.findById(business.syncedDealId) : null;
+  const existingDeal = existingLinkedDeal || await Deal.findOne({ sourceServiceSelectionId: business._id });
+
+  if (business.status !== PUBLIC_BUSINESS_STATUS || !hasCompleteSellerOffer(business)) {
+    if (existingDeal) {
+      existingDeal.status = "inactive";
+      await existingDeal.save();
+    }
+    return null;
+  }
+
+  const validTill = new Date();
+  validTill.setDate(validTill.getDate() + 30);
+
+  const payload = {
+    title: business.offerTitle.trim(),
+    brandName: business.companyName,
+    category: business.companyType,
+    city: business.city.trim(),
+    area: business.area.trim(),
+    createdBySellerEmail: business.userEmail,
+    originalPrice: Number(business.originalPrice),
+    dealPrice: Number(business.dealPrice),
+    shortDescription: business.shortDescription.trim(),
+    highlights: business.highlights.filter(Boolean),
+    validTill,
+    imageUrl: business.imageUrl.trim(),
+    sourceServiceSelectionId: business._id,
+    status: "active"
+  };
+
+  let deal = existingDeal;
+
+  if (!deal) {
+    deal = await Deal.create(payload);
+  } else {
+    Object.assign(deal, payload);
+    await deal.save();
+  }
+
+  if (!business.syncedDealId || String(business.syncedDealId) !== String(deal._id)) {
+    business.syncedDealId = deal._id;
+  }
+
+  await business.save();
+
+  return deal;
+};
+
+const ensureApprovedBusinessDealsSynced = async () => {
+  const approvedBusinesses = await ServiceSelection.find({ status: PUBLIC_BUSINESS_STATUS });
+
+  for (const business of approvedBusinesses) {
+    await syncBusinessOfferDeal(business);
+  }
+};
+
+const refreshDealReviewStats = async (dealId) => {
+  const reviews = await Review.find({ dealId }).select("rating").lean();
+  const totalReviews = reviews.length;
+  const rating = totalReviews
+    ? Number((reviews.reduce((sum, review) => sum + review.rating, 0) / totalReviews).toFixed(1))
+    : 0;
+
+  await Deal.findByIdAndUpdate(dealId, { rating, totalReviews });
+};
+
 // REGISTER
 router.post("/register", async (req, res) => {
   try {
     const { name, email, password, role } = req.body;
+    const finalRole = role || "user";
+
+    if (finalRole === "admin") {
+      return res.status(403).json({ message: "Admin registration is disabled. Contact system owner." });
+    }
 
     if (!validateEmail(email)) {
       return res.status(400).json({ message: "Invalid email format" });
@@ -57,9 +184,9 @@ router.post("/register", async (req, res) => {
       return res.status(400).json({ message: "Password must be 12+ characters OR contain letters + symbols (min 6 chars)" });
     }
 
-    const existingUser = await User.findOne({ email, role });
+    const existingUser = await User.findOne({ email });
     if (existingUser) {
-      return res.status(400).json({ message: `User with this email already registered as ${role}` });
+      return res.status(400).json({ message: "User with this email already exists" });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -68,7 +195,8 @@ router.post("/register", async (req, res) => {
       name,
       email,
       password: hashedPassword,
-      role
+      role: finalRole,
+      isActive: true
     });
 
     await newUser.save();
@@ -86,9 +214,23 @@ router.post("/register", async (req, res) => {
 router.post("/service-selection", async (req, res) => {
   try {
     console.log("📥 Received Service Selection Data:", req.body);
-    const { userEmail, companyName, companyType, ownerName, ownerEmail } = req.body;
+    const {
+      userEmail,
+      companyName,
+      companyType,
+      ownerName,
+      ownerEmail,
+      city,
+      area,
+      offerTitle,
+      originalPrice,
+      dealPrice,
+      shortDescription,
+      imageUrl,
+      highlights = []
+    } = req.body;
 
-    if (!userEmail || !companyName || !companyType || !ownerName || !ownerEmail) {
+    if (!userEmail || !companyName || !companyType || !ownerName || !ownerEmail || !city || !area || !offerTitle || !originalPrice || !dealPrice || !shortDescription || !imageUrl) {
       return res.status(400).json({ message: "All fields are required" });
     }
 
@@ -107,6 +249,14 @@ router.post("/service-selection", async (req, res) => {
       companyType,
       ownerName,
       ownerEmail,
+      city,
+      area,
+      offerTitle,
+      originalPrice: Number(originalPrice),
+      dealPrice: Number(dealPrice),
+      shortDescription,
+      imageUrl,
+      highlights: Array.isArray(highlights) ? highlights.filter(Boolean) : [],
       status: 'pending'
     });
 
@@ -134,18 +284,42 @@ router.post("/login", async (req, res) => {
       return res.status(400).json({ message: "Invalid email format" });
     }
 
-    const user = await User.findOne({ email });
-    if (!user) {
-      return res.status(400).json({ message: "Invalid email or user not registered" });
+    let user = null;
+
+    if (role === "admin") {
+      if (email !== ADMIN_EMAIL) {
+        return res.status(400).json({ message: "Only the configured admin account is allowed" });
+      }
+      user = await ensureAdminAccount();
+    } else {
+      user = await User.findOne({ email, role });
+      if (!user) {
+        return res.status(400).json({ message: "Invalid email, role, or account not registered" });
+      }
     }
 
-    if (user.role !== role) {
-      return res.status(400).json({ message: `Invalid role. This account is registered as ${user.role}` });
+    if (!user.isActive) {
+      if (user.deactivationType === "temporary" && user.deactivatedUntil && new Date(user.deactivatedUntil) <= new Date()) {
+        user.isActive = true;
+        user.deactivationType = null;
+        user.deactivatedUntil = null;
+        user.deactivationReason = "";
+        await user.save();
+      }
+    }
+
+    if (!user.isActive) {
+      if (user.deactivationType === "temporary" && user.deactivatedUntil) {
+        return res.status(403).json({
+          message: `This account is temporarily inactive until ${new Date(user.deactivatedUntil).toLocaleString()}`
+        });
+      }
+      return res.status(403).json({ message: "This account is inactive. Contact admin." });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      return res.status(400).json({ message: "Invalid password" });
+      return res.status(400).json({ message: role === "admin" ? "Invalid admin credentials" : "Invalid password" });
     }
 
     const token = jwt.sign(
@@ -244,9 +418,43 @@ router.post("/verify-email", async (req, res) => {
   }
 });
 
+// CUSTOMER HOME: APPROVED BUSINESSES
+router.get("/businesses", async (_req, res) => {
+  try {
+    await ensureApprovedBusinessDealsSynced();
+
+    const businesses = await ServiceSelection.find({ status: PUBLIC_BUSINESS_STATUS })
+      .select("companyName companyType ownerName submittedAt")
+      .sort({ submittedAt: -1 })
+      .lean();
+
+    const activeDeals = await Deal.find({
+      brandName: { $in: businesses.map((business) => business.companyName) },
+      status: { $in: PUBLIC_DEAL_STATUSES }
+    })
+      .select("brandName")
+      .lean();
+
+    const dealCounts = activeDeals.reduce((counts, deal) => {
+      counts[deal.brandName] = (counts[deal.brandName] || 0) + 1;
+      return counts;
+    }, {});
+
+    const approvedBusinesses = businesses.map((business) => ({
+      ...business,
+      activeDealCount: dealCounts[business.companyName] || 0
+    }));
+
+    res.json({ count: approvedBusinesses.length, businesses: approvedBusinesses });
+  } catch (error) {
+    console.error("Business listing error:", error);
+    res.status(500).json({ message: "Unable to fetch approved businesses" });
+  }
+});
+
 router.get("/me", authRequired, async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select("name email role");
+    const user = await User.findById(req.user.id).select("name email role isActive");
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -261,12 +469,23 @@ router.get("/me", authRequired, async (req, res) => {
 // DEAL LISTING
 router.get("/deals", async (req, res) => {
   try {
-    const { city, category, search, sort = "featured" } = req.query;
+    await ensureApprovedBusinessDealsSynced();
 
-    const query = { status: "active" };
+    const { area, category, search, sort = "featured" } = req.query;
+    const approvedBusinessNames = await getApprovedBusinessNames();
 
-    if (city) {
-      query.city = new RegExp(`^${city}$`, "i");
+    if (!approvedBusinessNames.length) {
+      return res.json({ count: 0, deals: [] });
+    }
+
+    const query = {
+      status: { $in: PUBLIC_DEAL_STATUSES },
+      brandName: { $in: approvedBusinessNames },
+      city: /^Surat$/i
+    };
+
+    if (area && area !== "all") {
+      query.area = new RegExp(`^${area}$`, "i");
     }
 
     if (category && category !== "all") {
@@ -300,8 +519,15 @@ router.get("/deals", async (req, res) => {
 // DEAL DETAIL
 router.get("/deal/:id", async (req, res) => {
   try {
+    await ensureApprovedBusinessDealsSynced();
+
     const deal = await Deal.findById(req.params.id);
-    if (!deal || deal.status !== "active") {
+    if (!deal || !PUBLIC_DEAL_STATUSES.includes(deal.status)) {
+      return res.status(404).json({ message: "Deal not found" });
+    }
+
+    const approvedBusinessNames = await getApprovedBusinessNames();
+    if (!approvedBusinessNames.includes(deal.brandName)) {
       return res.status(404).json({ message: "Deal not found" });
     }
 
@@ -312,11 +538,84 @@ router.get("/deal/:id", async (req, res) => {
   }
 });
 
+router.get("/deal/:id/reviews", async (req, res) => {
+  try {
+    const reviews = await Review.find({ dealId: req.params.id })
+      .sort({ createdAt: -1 })
+      .select("userEmail rating comment createdAt")
+      .lean();
+
+    res.json({ count: reviews.length, reviews });
+  } catch (error) {
+    console.error("Deal reviews fetch error:", error);
+    res.status(500).json({ message: "Unable to fetch deal reviews" });
+  }
+});
+
+router.post("/deal/:id/reviews", authRequired, roleRequired(["user"]), async (req, res) => {
+  try {
+    const { rating, comment } = req.body;
+    const numericRating = Number(rating);
+    const deal = await Deal.findById(req.params.id);
+
+    if (!deal || !PUBLIC_DEAL_STATUSES.includes(deal.status)) {
+      return res.status(404).json({ message: "Deal not found" });
+    }
+
+    const approvedBusinessNames = await getApprovedBusinessNames();
+    if (!approvedBusinessNames.includes(deal.brandName)) {
+      return res.status(404).json({ message: "Deal not found" });
+    }
+
+    if (!numericRating || numericRating < 1 || numericRating > 5 || !comment?.trim()) {
+      return res.status(400).json({ message: "Rating and comment are required" });
+    }
+
+    const redeemedCoupon = await CouponClaim.findOne({
+      userId: req.user.id,
+      dealId: deal._id
+    });
+
+    if (!redeemedCoupon) {
+      return res.status(403).json({ message: "Redeem this deal before submitting a review" });
+    }
+
+    const existingReview = await Review.findOne({
+      userId: req.user.id,
+      dealId: deal._id
+    });
+
+    if (existingReview) {
+      return res.status(400).json({ message: "You have already reviewed this deal" });
+    }
+
+    const review = await Review.create({
+      dealId: deal._id,
+      userId: req.user.id,
+      userEmail: req.user.email,
+      rating: numericRating,
+      comment: comment.trim()
+    });
+
+    await refreshDealReviewStats(deal._id);
+
+    res.status(201).json({ message: "Review submitted successfully", review });
+  } catch (error) {
+    console.error("Deal review create error:", error);
+    res.status(500).json({ message: "Unable to submit review" });
+  }
+});
+
 // REDEEM COUPON (USER)
 router.post("/deal/:id/redeem", authRequired, roleRequired(["user"]), async (req, res) => {
   try {
     const deal = await Deal.findById(req.params.id);
-    if (!deal || deal.status !== "active") {
+    if (!deal || !PUBLIC_DEAL_STATUSES.includes(deal.status)) {
+      return res.status(404).json({ message: "Deal not found" });
+    }
+
+    const approvedBusinessNames = await getApprovedBusinessNames();
+    if (!approvedBusinessNames.includes(deal.brandName)) {
       return res.status(404).json({ message: "Deal not found" });
     }
 
@@ -380,18 +679,118 @@ router.get("/my-coupons", authRequired, roleRequired(["user"]), async (req, res)
 // SELLER DASHBOARD SUMMARY
 router.get("/seller/dashboard", authRequired, roleRequired(["seller"]), async (req, res) => {
   try {
+    await ensureApprovedBusinessDealsSynced();
+
     const business = await ServiceSelection.findOne({ userEmail: req.user.email });
     const deals = await Deal.find({ createdBySellerEmail: req.user.email }).sort({ createdAt: -1 });
+    const dealIds = deals.map((deal) => deal._id);
+    const [couponClaims, reviews] = await Promise.all([
+      CouponClaim.find({ dealId: { $in: dealIds } })
+        .sort({ createdAt: -1 })
+        .populate("dealId", "title imageUrl")
+        .lean(),
+      Review.find({ dealId: { $in: dealIds } })
+        .sort({ createdAt: -1 })
+        .populate("dealId", "title imageUrl")
+        .lean()
+    ]);
+
+    const redeemCounts = couponClaims.reduce((acc, claim) => {
+      const key = String(claim.dealId?._id || claim.dealId);
+      acc[key] = (acc[key] || 0) + 1;
+      return acc;
+    }, {});
+
+    const reviewCounts = reviews.reduce((acc, review) => {
+      const key = String(review.dealId?._id || review.dealId);
+      acc[key] = (acc[key] || 0) + 1;
+      return acc;
+    }, {});
+
+    const enrichedDeals = deals.map((deal) => ({
+      ...deal.toObject(),
+      redeemCount: redeemCounts[String(deal._id)] || 0,
+      reviewCount: reviewCounts[String(deal._id)] || 0
+    }));
+
+    const totalRedeems = couponClaims.length;
+    const uniqueCustomers = new Set(couponClaims.map((claim) => claim.userEmail)).size;
+    const averageRating = reviews.length
+      ? Number((reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length).toFixed(1))
+      : 0;
 
     res.json({
       business,
       dealsCount: deals.length,
       featuredCount: deals.filter((deal) => deal.isFeatured).length,
-      deals
+      deals: enrichedDeals,
+      analytics: {
+        totalRedeems,
+        uniqueCustomers,
+        averageRating,
+        reviewsCount: reviews.length
+      },
+      recentCoupons: couponClaims.slice(0, 8),
+      recentReviews: reviews.slice(0, 8)
     });
   } catch (error) {
     console.error("Seller dashboard error:", error);
     res.status(500).json({ message: "Unable to load seller dashboard" });
+  }
+});
+
+router.patch("/seller/business-offer", authRequired, roleRequired(["seller"]), async (req, res) => {
+  try {
+    const business = await ServiceSelection.findOne({ userEmail: req.user.email });
+
+    if (!business) {
+      return res.status(404).json({ message: "Business profile not found" });
+    }
+
+    const {
+      companyName,
+      companyType,
+      ownerName,
+      ownerEmail,
+      city,
+      area,
+      offerTitle,
+      originalPrice,
+      dealPrice,
+      shortDescription,
+      imageUrl,
+      highlights = []
+    } = req.body;
+
+    if (!companyName || !companyType || !ownerName || !ownerEmail || !city || !area || !offerTitle || !originalPrice || !dealPrice || !shortDescription || !imageUrl) {
+      return res.status(400).json({ message: "All business offer fields are required" });
+    }
+
+    business.companyName = companyName;
+    business.companyType = companyType;
+    business.ownerName = ownerName;
+    business.ownerEmail = ownerEmail;
+    business.city = city;
+    business.area = area;
+    business.offerTitle = offerTitle;
+    business.originalPrice = Number(originalPrice);
+    business.dealPrice = Number(dealPrice);
+    business.shortDescription = shortDescription;
+    business.imageUrl = imageUrl;
+    business.highlights = Array.isArray(highlights) ? highlights.filter(Boolean) : [];
+
+    await business.save();
+    await syncBusinessOfferDeal(business);
+
+    res.json({
+      message: business.status === PUBLIC_BUSINESS_STATUS
+        ? "Business offer updated and published"
+        : "Business offer updated. Pending admin approval.",
+      business
+    });
+  } catch (error) {
+    console.error("Seller business offer update error:", error);
+    res.status(500).json({ message: "Unable to update business offer" });
   }
 });
 
@@ -470,15 +869,15 @@ router.patch("/admin/service-selections/:id", authRequired, roleRequired(["admin
       return res.status(400).json({ message: "Invalid status value" });
     }
 
-    const updated = await ServiceSelection.findByIdAndUpdate(
-      req.params.id,
-      { status },
-      { new: true }
-    );
+    const updated = await ServiceSelection.findById(req.params.id);
 
     if (!updated) {
       return res.status(404).json({ message: "Business submission not found" });
     }
+
+    updated.status = status;
+    await updated.save();
+    await syncBusinessOfferDeal(updated);
 
     res.json({ message: "Business status updated", submission: updated });
   } catch (error) {
@@ -487,118 +886,145 @@ router.patch("/admin/service-selections/:id", authRequired, roleRequired(["admin
   }
 });
 
-// DEV SEED: create base sample deals if collection is empty
-router.post("/deals/seed", async (_req, res) => {
+// ADMIN: LIST USERS (with active filter)
+router.get("/admin/users", authRequired, roleRequired(["admin"]), async (req, res) => {
   try {
-    const existing = await Deal.countDocuments();
-    if (existing > 0) {
-      return res.json({ message: "Deals already seeded", count: existing });
+    const { status = "active", limit = 200 } = req.query;
+    const parsedLimit = Math.min(Math.max(Number(limit) || 200, 1), 500);
+
+    const query = { role: { $ne: "admin" } };
+    if (status === "active") query.isActive = true;
+    if (status === "inactive") query.isActive = false;
+
+    const users = await User.find(query)
+      .select("name email role isActive deactivationType deactivatedUntil deactivationReason createdAt")
+      .sort({ createdAt: -1 })
+      .limit(parsedLimit);
+
+    const [totalUsers, activeUsers, inactiveUsers, sellerUsers, customerUsers, activeSellerUsers, activeCustomerUsers] = await Promise.all([
+      User.countDocuments({ role: { $ne: "admin" } }),
+      User.countDocuments({ role: { $ne: "admin" }, isActive: true }),
+      User.countDocuments({ role: { $ne: "admin" }, isActive: false }),
+      User.countDocuments({ role: "seller" }),
+      User.countDocuments({ role: "user" }),
+      User.countDocuments({ role: "seller", isActive: true }),
+      User.countDocuments({ role: "user", isActive: true })
+    ]);
+
+    res.json({
+      count: users.length,
+      users,
+      summary: {
+        totalUsers,
+        activeUsers,
+        inactiveUsers,
+        sellerUsers,
+        customerUsers,
+        activeSellerUsers,
+        activeCustomerUsers
+      }
+    });
+  } catch (error) {
+    console.error("Admin users fetch error:", error);
+    res.status(500).json({ message: "Unable to fetch users" });
+  }
+});
+
+// ADMIN: DEACTIVATE OR REACTIVATE USER
+router.patch("/admin/users/:id/status", authRequired, roleRequired(["admin"]), async (req, res) => {
+  try {
+    const { action, mode, days = 0, reason = "" } = req.body;
+    const user = await User.findById(req.params.id);
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
     }
 
-    const baseDate = new Date();
-    baseDate.setDate(baseDate.getDate() + 30);
+    if (user.role === "admin") {
+      return res.status(400).json({ message: "Admin account status cannot be changed" });
+    }
 
-    const sampleDeals = [
-      {
-        title: "Unlimited Buffet Lunch",
-        brandName: "Spice Nation",
-        category: "restaurant",
-        city: "Surat",
-        area: "Adajan",
-        originalPrice: 899,
-        dealPrice: 449,
-        rating: 4.4,
-        totalReviews: 231,
-        shortDescription: "Family buffet with 60+ veg and non-veg options.",
-        highlights: ["Weekday valid", "Kids below 5 free", "Reservation recommended"],
-        validTill: baseDate,
-        imageUrl: "/restro.jpeg",
-        isFeatured: true
-      },
-      {
-        title: "Premium Haircut + Beard Styling",
-        brandName: "Urban Trim Studio",
-        category: "salon",
-        city: "Surat",
-        area: "Vesu",
-        originalPrice: 799,
-        dealPrice: 349,
-        rating: 4.7,
-        totalReviews: 142,
-        shortDescription: "Get style consultation with premium grooming package.",
-        highlights: ["Includes wash", "Weekend slots available", "Top stylists"],
-        validTill: baseDate,
-        imageUrl: "/salon.jpeg",
-        isFeatured: true
-      },
-      {
-        title: "Flat 55% Off on Ethnic Collection",
-        brandName: "Rangoli Couture",
-        category: "fashion",
-        city: "Surat",
-        area: "Ghod Dod Road",
-        originalPrice: 5000,
-        dealPrice: 2250,
-        rating: 4.3,
-        totalReviews: 89,
-        shortDescription: "Fresh arrivals in wedding and festive wear.",
-        highlights: ["New stock weekly", "Trial room available", "Alteration support"],
-        validTill: baseDate,
-        imageUrl: "/cloth.jpeg",
-        isFeatured: true
-      },
-      {
-        title: "Couple Spa Therapy 90 Minutes",
-        brandName: "Aroma Wellness",
-        category: "spa",
-        city: "Surat",
-        area: "Piplod",
-        originalPrice: 3600,
-        dealPrice: 1899,
-        rating: 4.6,
-        totalReviews: 64,
-        shortDescription: "Deep tissue and aroma session with steam access.",
-        highlights: ["Private suite", "Professional therapists", "Hygienic setup"],
-        validTill: baseDate,
-        imageUrl: "/dealnow-hero.jpg"
-      },
-      {
-        title: "One Month Gym Membership",
-        brandName: "CoreFit Arena",
-        category: "fitness",
-        city: "Surat",
-        area: "Pal",
-        originalPrice: 2200,
-        dealPrice: 1199,
-        rating: 4.1,
-        totalReviews: 117,
-        shortDescription: "Strength and cardio access with trainer induction.",
-        highlights: ["6 AM to 11 PM", "Separate cardio floor", "Locker facility"],
-        validTill: baseDate,
-        imageUrl: "/surat.png"
-      },
-      {
-        title: "Weekend Stay with Breakfast",
-        brandName: "Hotel Riverfront",
-        category: "hotel",
-        city: "Surat",
-        area: "Dumas Road",
-        originalPrice: 6200,
-        dealPrice: 3599,
-        rating: 4.5,
-        totalReviews: 156,
-        shortDescription: "Deluxe room stay with buffet breakfast for two.",
-        highlights: ["Free Wi-Fi", "Late checkout", "Pool access"],
-        validTill: baseDate,
-        imageUrl: "/surat-cityscape-modern-skyline-vector-10468584.avif"
-      }
-    ];
+    if (action === "reactivate") {
+      user.isActive = true;
+      user.deactivationType = null;
+      user.deactivatedUntil = null;
+      user.deactivationReason = "";
+      await user.save();
+      return res.json({ message: "User reactivated successfully", user });
+    }
 
-    const created = await Deal.insertMany(sampleDeals);
-    res.status(201).json({ message: "Deals seeded successfully", count: created.length });
+    if (action !== "deactivate") {
+      return res.status(400).json({ message: "Invalid action. Use deactivate or reactivate." });
+    }
+
+    if (!["temporary", "permanent"].includes(mode)) {
+      return res.status(400).json({ message: "Invalid mode. Use temporary or permanent." });
+    }
+
+    user.isActive = false;
+    user.deactivationType = mode;
+    user.deactivationReason = reason || "";
+
+    if (mode === "temporary") {
+      const safeDays = Math.max(1, Number(days) || 7);
+      const until = new Date();
+      until.setDate(until.getDate() + safeDays);
+      user.deactivatedUntil = until;
+    } else {
+      user.deactivatedUntil = null;
+    }
+
+    await user.save();
+
+    return res.json({ message: "User status updated successfully", user });
   } catch (error) {
-    console.error("Deal seed error:", error);
-    res.status(500).json({ message: "Server error while seeding deals" });
+    console.error("Admin user status update error:", error);
+    res.status(500).json({ message: "Unable to update user status" });
+  }
+});
+
+router.delete("/admin/users/:id", authRequired, roleRequired(["admin"]), async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    if (user.role === "admin") {
+      return res.status(400).json({ message: "Admin account cannot be deleted" });
+    }
+
+    const sellerDeals = user.role === "seller"
+      ? await Deal.find({ createdBySellerEmail: user.email }).select("_id").lean()
+      : [];
+    const sellerDealIds = sellerDeals.map((deal) => deal._id);
+
+    const couponDeleteQuery = sellerDealIds.length
+      ? { $or: [{ userId: user._id }, { dealId: { $in: sellerDealIds } }] }
+      : { userId: user._id };
+
+    const reviewDeleteQuery = sellerDealIds.length
+      ? { $or: [{ userId: user._id }, { dealId: { $in: sellerDealIds } }] }
+      : { userId: user._id };
+
+    await CouponClaim.deleteMany(couponDeleteQuery);
+    await Review.deleteMany(reviewDeleteQuery);
+
+    if (user.role === "seller") {
+      await ServiceSelection.deleteMany({ userEmail: user.email });
+      await Deal.deleteMany({ createdBySellerEmail: user.email });
+    }
+
+    await CustomerLogin.deleteMany({ email: user.email });
+    await BusinessLogin.deleteMany({ email: user.email });
+    await AdminLogin.deleteMany({ email: user.email });
+    await User.findByIdAndDelete(user._id);
+
+    res.json({ message: "User deleted permanently" });
+  } catch (error) {
+    console.error("Admin user delete error:", error);
+    res.status(500).json({ message: "Unable to delete user" });
   }
 });
 

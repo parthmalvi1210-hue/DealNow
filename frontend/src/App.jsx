@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import Register from "./Register";
 import Login from "./Login";
+import LoginChoice from "./LoginChoice";
 import ChangePassword from "./ChangePassword";
-import CustomerHome from "./CustomerHome";
+import CustomerHome from "./CustomerHomeSurat";
 import ServiceSelection from "./ServiceSelection";
 import DealDetail from "./DealDetail";
 import SellerDashboard from "./SellerDashboard";
@@ -31,8 +32,20 @@ function App() {
     return <Register setCurrentPage={setCurrentPage} />;
   }
 
-  if (currentPage === "login") {
-    return <Login setCurrentPage={setCurrentPage} />;
+  if (currentPage === "login" || currentPage === "loginChoice") {
+    return <LoginChoice setCurrentPage={setCurrentPage} />;
+  }
+
+  if (currentPage === "loginUser") {
+    return <Login setCurrentPage={setCurrentPage} fixedRole="user" />;
+  }
+
+  if (currentPage === "loginSeller") {
+    return <Login setCurrentPage={setCurrentPage} fixedRole="seller" />;
+  }
+
+  if (currentPage === "loginAdmin") {
+    return <Login setCurrentPage={setCurrentPage} fixedRole="admin" />;
   }
 
   if (currentPage === "changePassword") {

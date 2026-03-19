@@ -19,6 +19,23 @@ const userSchema = new mongoose.Schema({
     enum: ["user", "seller", "admin"],
     default: "user"
   },
+  isActive: {
+    type: Boolean,
+    default: true
+  },
+  deactivationType: {
+    type: String,
+    enum: ["temporary", "permanent", null],
+    default: null
+  },
+  deactivatedUntil: {
+    type: Date,
+    default: null
+  },
+  deactivationReason: {
+    type: String,
+    default: ""
+  },
   createdAt: {
     type: Date,
     default: Date.now

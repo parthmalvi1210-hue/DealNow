@@ -37,7 +37,7 @@ const Register = ({ setCurrentPage }) => {
       if (formData.role === "seller") {
         setTimeout(() => setCurrentPage("serviceSelection"), 400);
       } else {
-        setTimeout(() => setCurrentPage("login"), 900);
+        setTimeout(() => setCurrentPage("loginChoice"), 900);
       }
     } catch (err) {
       setError(err.response?.data?.message || "Registration failed.");
@@ -92,7 +92,7 @@ const Register = ({ setCurrentPage }) => {
         <button className="btn btn-primary full" type="submit" disabled={loading}>
           {loading ? "Creating..." : "Register"}
         </button>
-        <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("login")}>
+        <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("loginChoice")}>
           Already have an account
         </button>
         <button className="btn btn-muted full" type="button" onClick={() => setCurrentPage("customerHome")}>

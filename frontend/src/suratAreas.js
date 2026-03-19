@@ -1,0 +1,22 @@
+export const SURAT_AREAS = [
+  "Adajan",
+  "Althan",
+  "Athwa",
+  "Bhatar",
+  "City Light",
+  "Dindoli",
+  "Dumas Road",
+  "Ghod Dod Road",
+  "Katargam",
+  "Majura Gate",
+  "Mota Varachha",
+  "Pal",
+  "Parle Point",
+  "Piplod",
+  "Rander",
+  "Udhana",
+  "Vadod",
+  "Varachha",
+  "Vesu",
+  "VIP Road"
+];
